@@ -1,1 +1,1 @@
-https://meteoarbuzik.github.io/ChessChaos/index.html
+https://meteoarbuzik.github.io/ChessChaos/ChessChaos.html
