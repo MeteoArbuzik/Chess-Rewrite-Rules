@@ -1,53 +1,82 @@
-// Мультиплеер ChessChaos. Пока не открыта онлайн-партия, одиночная игра работает как прежде.
+// Мультиплеер ChessChaos на PeerJS. Ходы проверяет телефон создателя комнаты.
 (()=>{
-const SERVER="https://chesschaos-server.onrender.com"; // <-- адрес вашего сервера на Render
-const SDK="https://unpkg.com/colyseus.js@0.15.26/dist/colyseus.js",TOKEN="chessChaosRoom";
-const TARGET=["peter","artillery","captivity","vietnam"];
-let client,room,st,online=false;
+if(window.name==="mpEngine")return; // скрытая копия игры, где считаются правила
+const SDK="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js",PREFIX="chesschaos-v1-";
+const OPTIONS={config:{iceServers:[{urls:"stun:stun.l.google.com:19302"},{urls:"stun:stun.cloudflare.com:3478"},{urls:"stun:stun.nextcloud.com:3478"}]}};
+const TARGET=["peter","artillery","captivity","vietnam"],SQ=/^[a-h][1-8]$/;
+const myId=sessionStorage.getItem("ccId")||Math.random().toString(36).slice(2);sessionStorage.setItem("ccId",myId);
+let peer,room,st,online=false;
 const box=document.createElement("section");box.className="panel";box.style.marginBottom="10px";
 box.innerHTML=`<button class="action primary" id="mpOpen" style="width:100%">Игра по сети</button>
-<div id="mpLobby" hidden>
- <label for="mpName">Название комнаты</label><input id="mpName" maxlength="30" value="Партия">
+<div id="mpLobby" hidden><p>Если не подключается, включите VPN.</p>
  <label for="mpColor">Мой цвет</label><select id="mpColor"><option value="w">Белые</option><option value="b">Чёрные</option></select>
- <div class="actions"><button class="action" id="mpPublic">Открытая комната</button><button class="action" id="mpPrivate">Приватная комната</button></div>
- <label for="mpCode">Код приватной комнаты</label><input id="mpCode"><button class="action" id="mpJoin">Войти по коду</button>
- <label>Открытые комнаты</label><div id="mpList"></div><button class="action" id="mpRefresh">Обновить список</button>
+ <button class="action primary" id="mpCreate">Создать комнату</button>
+ <label for="mpCode">Код друга</label><input id="mpCode" maxlength="5" autocomplete="off"><button class="action" id="mpJoin">Войти</button>
 </div>
 <p id="mpInfo" aria-live="polite"></p><button class="action" id="mpLeave" hidden>Выйти из комнаты</button>`;
 document.querySelector(".board-wrap").prepend(box);
-const css=document.createElement("style");css.textContent="#mpLobby input{width:100%;min-height:40px;margin-bottom:6px;background:#151b22;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:6px}#mpList button{display:block;width:100%;margin-bottom:4px}.board.flip,.board.flip .sq{transform:rotate(180deg)}";document.head.appendChild(css);
+const css=document.createElement("style");css.textContent="#mpLobby input{width:100%;min-height:40px;margin-bottom:6px;background:#151b22;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:6px}.board.flip,.board.flip .sq{transform:rotate(180deg)}";document.head.appendChild(css);
 const info=t=>$("mpInfo").textContent=t;
 
-async function connect(){
- if(client)return;
- if(!window.Colyseus)await new Promise((ok,no)=>{const s=document.createElement("script");s.src=SDK;s.onload=ok;s.onerror=()=>{s.remove();no(new Error("не загрузилась библиотека Colyseus"))};document.head.appendChild(s)});
- client=new Colyseus.Client(SERVER.replace(/^http/,"ws"));
+async function open(id){
+ if(!window.Peer)await new Promise((ok,no)=>{const s=document.createElement("script");s.src=SDK;s.onload=ok;s.onerror=()=>{s.remove();no(new Error("library"))};document.head.appendChild(s)});
+ peer?.destroy();peer=id?new Peer(id,OPTIONS):new Peer(OPTIONS);
+ await new Promise((ok,no)=>{const t=setTimeout(()=>no(new Error("timeout")),20000);peer.once("open",()=>{clearTimeout(t);ok()});peer.once("error",e=>{clearTimeout(t);no(e)})});
+ peer.on("disconnected",()=>{if(!peer.destroyed)peer.reconnect()});
 }
-async function guard(fn){
- info("Подключение… (бесплатный сервер может просыпаться около минуты)");
- try{await connect();await fn()}catch(e){info("Не получилось: "+(e.message||"сервер недоступен"))}
+const fail=()=>{info("Не получилось подключиться. Включите VPN и попробуйте ещё раз.");$("mpLobby").hidden=false};
+function entered(){$("mpLobby").hidden=true;$("mpOpen").hidden=true;$("mpLeave").hidden=false}
+
+function engine(){return new Promise(ok=>{
+ const f=document.createElement("iframe");f.name="mpEngine";f.hidden=true;f.src=location.href;
+ f.onload=()=>{const run=c=>f.contentWindow.eval(c);run('flash=say=finish=later=updateAbility=animate=function(){};draw=function(){crumble();reveal()};$("mode").value="online";start()');ok(run)};
+ document.body.appendChild(f)})}
+
+async function host(color){
+ const code=Array.from({length:5},()=>"ABCDEFGHJKMNPQRSTUVWXYZ23456789"[Math.random()*31|0]).join("");
+ await open(PREFIX+code);const run=await engine();
+ const other=color==="w"?"b":"w",again=new Set();let conn=null,guest=null,left=false;
+ const result=()=>run('game.isCheckmate()?(game.turn()==="w"?"b":"w"):game.isDraw()?"draw":null');
+ function view(me){
+  const v=run(`(()=>{const me="${me}",t=game.turn();return JSON.stringify({
+   b:game.b.map(row=>row.map(p=>{if(!p)return null;if(p.color===me)return p;if(p.hid)return null;const q={...p};if(q.as){q.type=q.as;delete q.as}return q})),
+   turn:t,legal:t===me?game.moves({verbose:true}):[],check:game.isCheck()&&(t===me||!hidden(t)),records,
+   used:Object.fromEntries(Object.entries(used).filter(([k])=>k[0]===me))})})()`);
+  return {...JSON.parse(v),me,result:result(),ready:!!guest,code,online:conn?.open?2:1,again:again.size};
+ }
+ const tell=t=>{flash(t,true);if(conn?.open)conn.send(["fx",t])};
+ function sync(){if(conn?.open)conn.send(["state",view(other)]);apply(view(color))}
+ function act(me,type,m){
+  if(type==="rematch"){if(!result())return;again.add(me);if(again.size===2){again.clear();run("start()")}return sync()}
+  if(!guest||result()||run("game.turn()")!==me)return sync();
+  if(type==="move"&&SQ.test(m?.from)&&SQ.test(m?.to))run(`(()=>{if(!legalFor("${m.from}").some(x=>x.to==="${m.to}"))return;const r=game.move({from:"${m.from}",to:"${m.to}"});records.push(game.get(r.to)?.hid?"???":r.san);draw()})()`);
+  if(type==="debut"){
+   const k=String(m?.key),sq=SQ.test(m?.sq)?`"${m.sq}"`:"undefined";
+   if(run("Object.keys(heroes)").includes(k)&&!run(`!!used["${me}${k}"]`)&&run(`$("side").value="${me}";$("${me==="w"?"whiteHero":"blackHero"}").value="${k}";special("${me}",${sq})`)){
+    if(k==="vietnam")run('records[records.length-1]="🌿"');tell("⚡ "+run(`heroes["${k}"].ability`));
+   }
+  }
+  sync();
+ }
+ peer.on("connection",c=>{
+  c.on("data",([type,m])=>{
+   if(type==="hello"){if(guest&&guest!==m){c.send(["full"]);return}guest=m;conn=c;sync()}
+   else if(c===conn)act(other,type,m);
+  });
+  c.on("close",()=>{if(c===conn)sync()});
+ });
+ room={send:(type,m)=>act(color,type,m)};entered();sync();
 }
-async function list(){
- const rooms=await client.getAvailableRooms("chess");
- $("mpList").replaceChildren(...rooms.map(r=>{const b=document.createElement("button");b.className="action";
-  b.textContent=(r.metadata?.name||"Партия")+" · вы за "+(r.metadata?.color==="w"?"чёрных":"белых");b.onclick=()=>enter(()=>client.joinById(r.roomId));return b}));
- info(rooms.length?"":"Открытых комнат пока нет");
-}
-let pending=false;
-async function enter(get){
- if(pending||room)return;pending=true;
- await guard(async()=>{bind(await get())});pending=false;
-}
-function bind(r){
- room=r;sessionStorage.setItem(TOKEN,r.reconnectionToken);
- $("mpLobby").hidden=true;$("mpOpen").hidden=true;$("mpLeave").hidden=false;
- r.onMessage("state",apply);r.onMessage("fx",t=>flash(t,true));
- r.onLeave(code=>{if(code===1000||code===4000)return;info("Связь потеряна, переподключаюсь…");room=null;retry(10)});
- r.send("sync");
-}
-function retry(n){
- const t=sessionStorage.getItem(TOKEN);if(!t)return;
- guard(async()=>bind(await client.reconnect(t))).then(()=>{if(!room){if(n>1)setTimeout(()=>retry(n-1),3000);else info("Комната больше недоступна. Обновите страницу.")}});
+
+async function join(code){
+ await open();
+ await new Promise((ok,no)=>{
+  const c=peer.connect(PREFIX+code,{reliable:true});const t=setTimeout(()=>no(new Error("timeout")),20000);
+  peer.once("error",e=>{clearTimeout(t);no(e)});
+  c.on("open",()=>{clearTimeout(t);room={send:(type,m)=>c.send([type,m])};entered();c.send(["hello",myId]);ok()});
+  c.on("data",([type,d])=>{if(type==="state")apply(d);else if(type==="fx")flash(d,true);else if(type==="full"){room=null;info("Комната уже занята")}});
+  c.on("close",()=>{room=null;info("Связь потеряна, переподключаюсь…");setTimeout(()=>join(code).catch(fail),3000)});
+ });
 }
 function apply(s){
  const first=!online||st?.result&&!s.result,ended=s.result&&!st?.result;st=s;
@@ -57,7 +86,7 @@ function apply(s){
  game.isCheckmate=()=>!!s.result&&s.result!=="draw";game.isDraw=()=>s.result==="draw";game.isGameOver=()=>!!s.result;game.isCheck=()=>s.check;
  used=s.used;records=s.records;armed={w:false,b:false};selected=null;legal=[];anim=[];
  $("board").classList.toggle("flip",s.me==="b");draw();if(ended)finish();
- info(!s.ready?"Код комнаты: "+s.code+". Ждём соперника…":s.result?(s.again?"Ожидаем согласия на реванш…":"Партия окончена. «Новая партия» предложит реванш."):s.online<2?"Соперник отключился, ждём до 90 секунд":(s.turn===s.me?"Ваш ход":"Ход соперника")+" · вы за "+(s.me==="w"?"белых":"чёрных"));
+ info(!s.ready?"Код комнаты: "+s.code+". Ждём соперника…":s.result?(s.again?"Ожидаем согласия на реванш…":"Партия окончена. «Новая партия» предложит реванш."):s.online<2?"Соперник отключился, ждём его возвращения":(s.turn===s.me?"Ваш ход":"Ход соперника")+" · вы за "+(s.me==="w"?"белых":"чёрных"));
 }
 const myTurn=()=>room&&st?.ready&&!st.result&&st.turn===st.me;
 const key=()=>$(st.me==="w"?"whiteHero":"blackHero").value;
@@ -80,11 +109,10 @@ document.addEventListener("click",e=>{
  if(!TARGET.includes(key())){busy=true;room.send("debut",{key:key()});return}
  armed[st.me]=!armed[st.me];say(armed[st.me]?"Теперь выбери фигуру на доске.":"Способность отменена.");updateAbility();
 },true);
-$("mpOpen").onclick=()=>{$("mpLobby").hidden=!$("mpLobby").hidden;if(!$("mpLobby").hidden)guard(list)};
-$("mpRefresh").onclick=()=>guard(list);
-const create=priv=>enter(()=>client.create("chess",{name:$("mpName").value,color:$("mpColor").value,private:priv}));
-$("mpPublic").onclick=()=>create(false);$("mpPrivate").onclick=()=>create(true);
-$("mpJoin").onclick=()=>{const c=$("mpCode").value.trim();if(c)enter(()=>client.joinById(c))};
-$("mpLeave").onclick=async()=>{sessionStorage.removeItem(TOKEN);try{await room?.leave()}catch{}location.reload()};
-if(sessionStorage.getItem(TOKEN))retry(1);
+let pending=false;
+async function go(fn){if(pending||room)return;pending=true;info("Подключаюсь…");try{await fn()}catch(e){fail()}pending=false}
+$("mpOpen").onclick=()=>$("mpLobby").hidden=!$("mpLobby").hidden;
+$("mpCreate").onclick=()=>go(()=>host($("mpColor").value));
+$("mpJoin").onclick=()=>{const c=$("mpCode").value.trim().toUpperCase();if(c)go(()=>join(c))};
+$("mpLeave").onclick=()=>{peer?.destroy();location.reload()};
 })();
