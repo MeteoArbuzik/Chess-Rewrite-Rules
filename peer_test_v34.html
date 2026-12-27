@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ChessChaos: проверка связи</title>
+<style>body{font:17px system-ui;max-width:420px;margin:auto;padding:20px;background:#11161c;color:#eee}button,input{font:inherit;width:100%;box-sizing:border-box;padding:12px;margin:6px 0;border-radius:8px;border:1px solid #555}#code{font-size:40px;text-align:center;letter-spacing:6px}#log{margin-top:14px}</style></head><body>
+<h2>Проверка связи</h2>
+<button id="create">Создать комнату</button>
+<div id="code"></div>
+<input id="join" placeholder="Код друга" maxlength="5" autocomplete="off">
+<button id="connect">Войти</button>
+<div id="log" aria-live="polite"></div>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),PREFIX="chesschaos-test-";
+const options={config:{iceServers:[{urls:"stun:stun.l.google.com:19302"},{urls:"stun:stun.cloudflare.com:3478"},{urls:"stun:stun.nextcloud.com:3478"}]}};
+let peer,timer,ok=false;
+const log=t=>$("log").textContent=t;
+function reset(){peer?.destroy();clearTimeout(timer);ok=false;$("code").textContent=""}
+function wait(text){clearTimeout(timer);timer=setTimeout(()=>{if(!ok)log(text)},25000)}
+function make(id){
+ if(!window.Peer){log("Не загрузилась библиотека PeerJS. Проверь интернет.");return null}
+ reset();peer=id?new Peer(id,options):new Peer(options);
+ peer.on("error",e=>log(e.type==="peer-unavailable"?"Комнаты с таким кодом нет. Проверь код.":"Не получилось: "+e.type));
+ return peer;
+}
+function link(c,host){
+ c.on("open",()=>{ok=true;clearTimeout(timer);log("Соединение есть, проверяю передачу…");if(!host)c.send("ping")});
+ c.on("data",d=>{if(d==="ping")c.send("pong");log("✅ Связь работает в обе стороны!")});
+ c.on("close",()=>log("Соединение закрыто"));
+}
+$("create").onclick=()=>{
+ const code=Array.from({length:5},()=>"ABCDEFGHJKMNPQRSTUVWXYZ23456789"[Math.random()*31|0]).join("");
+ if(!make(PREFIX+code))return;log("Связываюсь с сервером PeerJS…");wait("❌ Сервер PeerJS не отвечает");
+ peer.on("open",()=>{clearTimeout(timer);$("code").textContent=code;log("Отправь код другу и не закрывай эту страницу")});
+ peer.on("connection",c=>link(c,true));
+};
+$("connect").onclick=()=>{
+ const code=$("join").value.trim().toUpperCase();if(!code||!make())return;
+ log("Подключаюсь…");wait("❌ Соединиться не удалось. Попробуй другую сеть (Wi-Fi или мобильный интернет).");
+ peer.on("open",()=>link(peer.connect(PREFIX+code,{reliable:true}),false));
+};
+</script></body></html>
