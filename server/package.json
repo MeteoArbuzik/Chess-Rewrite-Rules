@@ -1,0 +1,2 @@
+{"name":"chesschaos-server","private":true,"engines":{"node":">=18"},"scripts":{"start":"node index.js"},
+ "dependencies":{"@colyseus/core":"~0.15.0","@colyseus/ws-transport":"~0.15.0","express":"^4.21.0","cors":"^2.8.5"}}
