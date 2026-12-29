@@ -1,1 +1,1 @@
-https://meteoarbuzik.github.io/ChessChaos/chess_chaos_v45.html
+https://meteoarbuzik.github.io/ChessChaos/chess_rewrite_rules_v46.html
